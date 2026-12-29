@@ -15,6 +15,7 @@ namespace PersonalHub.Modules.Recorder {
         private const int WS_EX_LAYERED = 0x00080000;
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const int BorderThickness = 2;
 
@@ -23,7 +24,7 @@ namespace PersonalHub.Modules.Recorder {
         protected override CreateParams CreateParams {
             get {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                cp.ExStyle = (cp.ExStyle | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW;
                 return cp;
             }
         }
@@ -58,6 +59,8 @@ namespace PersonalHub.Modules.Recorder {
     }
 
     internal sealed class ScreenRecorderWindow : Form {
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
         private const int TargetFps = 30;
 
         private readonly Rectangle _captureRect;
@@ -93,6 +96,14 @@ namespace PersonalHub.Modules.Recorder {
 
         public bool IsRecordingActive {
             get { return !_stopping && !IsDisposed; }
+        }
+
+        protected override CreateParams CreateParams {
+            get {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle = (cp.ExStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+                return cp;
+            }
         }
 
         public ScreenRecorderWindow(

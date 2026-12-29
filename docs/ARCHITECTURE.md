@@ -158,6 +158,7 @@ PersonalHub/
    - `设置 → 快捷键` 列表中每一行**只能是一个快捷键/操作对应一个动作**，严禁将多个按键或动作以 `/` 拼在一行；所有适合键盘录制的全局、动态全局和局部热键均开放热切换并持久化到 `hotkeys.ini`。
 4. **截图与贴图习惯**：
    - 工具栏不单独放置“贴图”按钮；选区后**左键双击空选区=贴图并退出**、**中键单击或 `Enter`=复制并退出**、**`A`=切换光标显示**。
+   - 所有悬浮窗与遮罩层（`PinWindow`、`CaptureOverlayForm`、`ScreenRecorderWindow`、`ScrollCaptureWindow`、`DelayCountdownPill`、`ScrollBorderForm`、`RecordBorderForm`）统一设置 `ShowInTaskbar = false` 并在 `CreateParams` 中显式启用 `WS_EX_TOOLWINDOW` 且清除 `WS_EX_APPWINDOW`，禁止出现在任务栏与 `Alt + Tab` 窗口切换列表中。
    - 贴图浮窗左键双击或按 `Esc` 关闭；支持右键开关“显示边框”与切换缩放基准（鼠标中心 / 左上角）；`Dispose` 必须先 `base.Dispose` 再释放位图，OCR 传图必须 `.Clone()`。
    - 先选框再延时截图点击时钟图标后直接倒计时，不弹额外秒数输入框（秒数在 `设置 → 通用` 配置）。
 5. **离线 OCR 零常驻**：

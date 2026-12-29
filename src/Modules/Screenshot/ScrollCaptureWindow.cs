@@ -10,13 +10,14 @@ namespace PersonalHub.Modules.Screenshot {
         private const int WS_EX_LAYERED = 0x00080000;
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const int BorderThickness = 2;
 
         protected override CreateParams CreateParams {
             get {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                cp.ExStyle = (cp.ExStyle | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW;
                 return cp;
             }
         }
@@ -44,6 +45,8 @@ namespace PersonalHub.Modules.Screenshot {
     }
 
     internal sealed class ScrollCaptureWindow : Form {
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
         private const uint MOUSEEVENTF_WHEEL = 0x0800;
         private const int WheelNotch = -120;
 
@@ -111,6 +114,14 @@ namespace PersonalHub.Modules.Screenshot {
         private bool _previewDirty;
         private DateTime _lastPreviewUpdate = DateTime.MinValue;
         private Bitmap _finalResult;
+
+        protected override CreateParams CreateParams {
+            get {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle = (cp.ExStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+                return cp;
+            }
+        }
 
         public ScrollCaptureWindow(
             Rectangle captureScreenRect,

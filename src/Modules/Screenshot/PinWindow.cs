@@ -11,6 +11,8 @@ namespace PersonalHub.Modules.Screenshot {
     internal sealed class PinWindow : Form {
         public const int GlowMargin = 8;
 
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
         private const int WS_EX_LAYERED = 0x00080000;
         private const int WM_GETMINMAXINFO = 0x0024;
         private const int WM_WINDOWPOSCHANGING = 0x0046;
@@ -145,7 +147,7 @@ namespace PersonalHub.Modules.Screenshot {
         protected override CreateParams CreateParams {
             get {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= WS_EX_LAYERED;
+                cp.ExStyle = (cp.ExStyle | WS_EX_LAYERED | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
                 return cp;
             }
         }

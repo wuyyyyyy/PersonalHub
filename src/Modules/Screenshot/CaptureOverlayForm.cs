@@ -47,6 +47,8 @@ namespace PersonalHub.Modules.Screenshot {
         };
         private static readonly int[] FontSizePresets = new[] { 12, 14, 16, 18, 20, 24, 28, 36, 48, 64 };
 
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
         private const int HandleRadius = 4;
         private const int HandleHitRadius = 7;
         private const int LoupeWidth = 132;
@@ -131,6 +133,14 @@ namespace PersonalHub.Modules.Screenshot {
         private ToolbarAction? _hoverAction;
         private readonly ToolTip _toolTip;
         private string _lastTip;
+
+        protected override CreateParams CreateParams {
+            get {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle = (cp.ExStyle | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW;
+                return cp;
+            }
+        }
 
         public CaptureOverlayForm(
             Rectangle virtualScreen,

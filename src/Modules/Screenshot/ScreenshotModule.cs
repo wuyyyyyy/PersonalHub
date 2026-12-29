@@ -12,6 +12,7 @@ using PersonalHub.Modules.Ocr;
 namespace PersonalHub.Modules.Screenshot {
     internal sealed class DelayCountdownPill : Form {
         private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_TOPMOST = 0x00000008;
@@ -21,7 +22,7 @@ namespace PersonalHub.Modules.Screenshot {
         protected override CreateParams CreateParams {
             get {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST;
+                cp.ExStyle = (cp.ExStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST) & ~WS_EX_APPWINDOW;
                 return cp;
             }
         }
