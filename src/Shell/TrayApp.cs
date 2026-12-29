@@ -100,14 +100,20 @@ namespace PersonalHub.Shell {
             _menu = new ContextMenuStrip();
             _menu.Items.Add(new ToolStripMenuItem("打开快速入口", null, (s, e) => OpenQuickEntry()));
 
+            var toolsMenu = new ToolStripMenuItem("小工具");
             foreach (var module in _modules) {
                 module.StatusChanged += UpdateUi;
                 ToolStripItem[] items = module.BuildMenuItems();
                 if (items != null) {
                     foreach (var item in items) {
-                        _menu.Items.Add(item);
+                        toolsMenu.DropDownItems.Add(item);
                     }
                 }
+            }
+            if (toolsMenu.DropDownItems.Count > 0) {
+                _menu.Items.Add(toolsMenu);
+            } else {
+                toolsMenu.Dispose();
             }
 
             _menu.Items.Add(new ToolStripMenuItem("设置", null, (s, e) => ShowSettingsWindow()));

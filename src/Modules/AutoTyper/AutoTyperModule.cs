@@ -41,6 +41,7 @@ namespace PersonalHub.Modules.AutoTyper {
         private readonly Icon _windowIcon;
         private readonly HotkeyManager _hotkeys;
         private readonly Control _uiHost;
+        private readonly ToolStripMenuItem _menuItem;
 
         private AutoTyperWindow _window;
         private int _stopTempToken;
@@ -59,6 +60,7 @@ namespace PersonalHub.Modules.AutoTyper {
             _windowIcon = windowIcon;
             _hotkeys = hotkeyManager;
             _uiHost = uiHost;
+            _menuItem = new ToolStripMenuItem("模拟键入", null, (s, e) => ShowOrActivateFromMenu());
             if (_hotkeys != null) {
                 _hotkeys.BindingsChanged += OnHotkeyBindingsChanged;
             }
@@ -76,8 +78,21 @@ namespace PersonalHub.Modules.AutoTyper {
         }
 
         public ToolStripItem[] BuildMenuItems() {
-            // 不占托盘菜单行（点击托盘菜单会抢走目标框焦点），统一由全局热键触发
-            return new ToolStripItem[0];
+            return new ToolStripItem[] { _menuItem };
+        }
+
+        private void ShowOrActivateFromMenu() {
+            if (_disposed) return;
+            if (_isTyping) {
+                CancelTyping();
+                return;
+            }
+            if (_window != null && !_window.IsDisposed) {
+                BringWindowToFront();
+                _window.FocusEditorAndSelectAll();
+                return;
+            }
+            OpenSingletonWindow();
         }
 
         public HotkeyEntry[] GetHotkeyEntries() {
@@ -158,6 +173,7 @@ namespace PersonalHub.Modules.AutoTyper {
             _window = win;
             win.Show();
             win.Activate();
+            win.BringToFront();
             if (!string.IsNullOrEmpty(prefill)) {
                 win.PrefillTextSelected(prefill);
             } else {
