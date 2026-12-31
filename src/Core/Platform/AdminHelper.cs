@@ -19,11 +19,18 @@ namespace PersonalHub.Core.Platform {
         }
 
         public static bool TryRestartAsAdmin(int currentPid, out string errorMessage) {
+            return TryRestartAsAdmin(currentPid, true, out errorMessage);
+        }
+
+        public static bool TryRestartAsAdmin(int currentPid, bool suppressAutoElevate, out string errorMessage) {
             errorMessage = null;
             string exePath = Application.ExecutablePath;
+            string args = suppressAutoElevate
+                ? string.Format("--wait-pid {0} --no-elevate", currentPid)
+                : ("--wait-pid " + currentPid);
             var psi = new ProcessStartInfo {
                 FileName = exePath,
-                Arguments = "--wait-pid " + currentPid,
+                Arguments = args,
                 WorkingDirectory = Path.GetDirectoryName(exePath),
                 UseShellExecute = true,
                 Verb = "runas"

@@ -5,23 +5,37 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace PersonalHub.Core.Rendering {
+    internal enum TrayNoticeState {
+        None,
+        Done,
+        Error
+    }
+
     internal static class IconFactory {
         public static readonly Color NormalUserColor = Color.FromArgb(110, 125, 145); // #6E7D91 灰
         public static readonly Color NormalAdminColor = Color.FromArgb(34, 197, 94);  // #22C55E 绿
-        public static readonly Color AlertDotColor = Color.FromArgb(239, 68, 68);     // #EF4444 红
+        public static readonly Color AlertDotColor = Color.FromArgb(239, 68, 68);     // #EF4444 红（错误）
+        public static readonly Color DoneDotColor = Color.FromArgb(59, 130, 246);     // #3B82F6 蓝（完成）
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
         public static Icon CreateTrayIcon(bool isAdmin, bool hasAlert) {
+            return CreateTrayIcon(isAdmin, hasAlert ? TrayNoticeState.Error : TrayNoticeState.None);
+        }
+
+        public static Icon CreateTrayIcon(bool isAdmin, TrayNoticeState noticeState) {
             // 至少以 32x32 绘制，避免未开启 DPI 感知时按 16x16 绘制再被系统放大发虚
             int size = SystemInformation.SmallIconSize.Width;
             if (size < 32) size = 32;
             if (size > 64) size = 64;
 
             Color privColor = isAdmin ? NormalAdminColor : NormalUserColor;
-            if (hasAlert) {
+            if (noticeState == TrayNoticeState.Error) {
                 return CreateRingIcon(size, privColor, AlertDotColor, true);
+            }
+            if (noticeState == TrayNoticeState.Done) {
+                return CreateRingIcon(size, privColor, DoneDotColor, true);
             }
             return CreateRingIcon(size, privColor, Color.White, false);
         }

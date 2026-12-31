@@ -10,13 +10,24 @@ using System.Text;
 using System.Threading;
 
 namespace PersonalHub.Modules.Alerts {
+    internal enum AlertKind {
+        Error,
+        Done
+    }
+
     internal sealed class AlertEntry {
         public DateTime Timestamp { get; private set; }
+        public AlertKind Kind { get; private set; }
         public string Source { get; private set; }
         public string Message { get; private set; }
 
-        public AlertEntry(DateTime timestamp, string source, string message) {
+        public AlertEntry(DateTime timestamp, string source, string message)
+            : this(timestamp, AlertKind.Error, source, message) {
+        }
+
+        public AlertEntry(DateTime timestamp, AlertKind kind, string source, string message) {
             Timestamp = timestamp;
+            Kind = kind;
             Source = string.IsNullOrWhiteSpace(source) ? "未指定" : source.Trim();
             Message = message ?? string.Empty;
         }
@@ -25,6 +36,7 @@ namespace PersonalHub.Modules.Alerts {
     internal static class IpcProtocol {
         public const byte Version = 1;
         public const string CmdAlert = "ALERT";
+        public const string CmdDone = "DONE";
         public const string CmdClear = "CLEAR";
         public const string CmdPing = "PING";
 
@@ -91,6 +103,46 @@ namespace PersonalHub.Modules.Alerts {
             }
         }
 
+        public int ErrorCount {
+            get {
+                lock (_lock) {
+                    int count = 0;
+                    for (int i = 0; i < _alerts.Count; i++) {
+                        if (_alerts[i].Kind == AlertKind.Error) count++;
+                    }
+                    return count;
+                }
+            }
+        }
+
+        public int DoneCount {
+            get {
+                lock (_lock) {
+                    int count = 0;
+                    for (int i = 0; i < _alerts.Count; i++) {
+                        if (_alerts[i].Kind == AlertKind.Done) count++;
+                    }
+                    return count;
+                }
+            }
+        }
+
+        public void GetCounts(out int errorCount, out int doneCount) {
+            lock (_lock) {
+                int err = 0;
+                int done = 0;
+                for (int i = 0; i < _alerts.Count; i++) {
+                    if (_alerts[i].Kind == AlertKind.Error) {
+                        err++;
+                    } else {
+                        done++;
+                    }
+                }
+                errorCount = err;
+                doneCount = done;
+            }
+        }
+
         public AlertEntry[] GetAlertsSnapshot() {
             lock (_lock) {
                 return _alerts.ToArray();
@@ -104,12 +156,39 @@ namespace PersonalHub.Modules.Alerts {
             }
         }
 
+        public AlertEntry GetLatestByKind(AlertKind kind) {
+            lock (_lock) {
+                for (int i = _alerts.Count - 1; i >= 0; i--) {
+                    if (_alerts[i].Kind == kind) {
+                        return _alerts[i];
+                    }
+                }
+                return null;
+            }
+        }
+
         public void AddAlert(string source, string message) {
-            var entry = new AlertEntry(DateTime.Now, source, message);
+            AddNotice(AlertKind.Error, source, message);
+        }
+
+        public void AddDone(string source, string message) {
+            AddNotice(AlertKind.Done, source, message);
+        }
+
+        public void AddNotice(AlertKind kind, string source, string message) {
+            var entry = new AlertEntry(DateTime.Now, kind, source, message);
             lock (_lock) {
                 _alerts.Add(entry);
-                if (_alerts.Count > MaxAlerts) {
-                    _alerts.RemoveRange(0, _alerts.Count - MaxAlerts);
+                while (_alerts.Count > MaxAlerts) {
+                    // 满上限时优先淘汰最旧的“完成”记录，避免高频完成通知顶掉未读报错
+                    int evictIndex = -1;
+                    for (int i = 0; i < _alerts.Count; i++) {
+                        if (_alerts[i].Kind == AlertKind.Done) {
+                            evictIndex = i;
+                            break;
+                        }
+                    }
+                    _alerts.RemoveAt(evictIndex >= 0 ? evictIndex : 0);
                 }
             }
             RaiseAlertsChanged();
@@ -131,14 +210,42 @@ namespace PersonalHub.Modules.Alerts {
         }
 
         public void ClearAlerts() {
-            bool hadAny;
+            ClearAlerts(null);
+        }
+
+        public void ClearAlerts(AlertKind? kindFilter) {
+            bool changed;
             lock (_lock) {
-                hadAny = _alerts.Count > 0;
-                _alerts.Clear();
+                if (!kindFilter.HasValue) {
+                    changed = _alerts.Count > 0;
+                    _alerts.Clear();
+                } else {
+                    AlertKind target = kindFilter.Value;
+                    changed = _alerts.RemoveAll(e => e.Kind == target) > 0;
+                }
             }
-            if (hadAny) {
+            if (changed) {
                 RaiseAlertsChanged();
             }
+        }
+
+        public static bool TryParseClearScope(string scope, out AlertKind? kindFilter) {
+            kindFilter = null;
+            if (string.IsNullOrWhiteSpace(scope)) return true;
+            string s = scope.Trim().ToLowerInvariant();
+            if (s == "all") {
+                kindFilter = null;
+                return true;
+            }
+            if (s == "error" || s == "alert") {
+                kindFilter = AlertKind.Error;
+                return true;
+            }
+            if (s == "done" || s == "complete") {
+                kindFilter = AlertKind.Done;
+                return true;
+            }
+            return false;
         }
 
         private void RaiseAlertsChanged() {
@@ -208,10 +315,25 @@ namespace PersonalHub.Modules.Alerts {
                         writer.Write(IpcProtocol.StatusOk);
                         writer.Write("OK");
                     }
+                } else if (string.Equals(cmd, IpcProtocol.CmdDone, StringComparison.OrdinalIgnoreCase)) {
+                    if (string.IsNullOrWhiteSpace(message)) {
+                        writer.Write(IpcProtocol.StatusError);
+                        writer.Write("Empty done message");
+                    } else {
+                        AddDone(source, message);
+                        writer.Write(IpcProtocol.StatusOk);
+                        writer.Write("OK");
+                    }
                 } else if (string.Equals(cmd, IpcProtocol.CmdClear, StringComparison.OrdinalIgnoreCase)) {
-                    ClearAlerts();
-                    writer.Write(IpcProtocol.StatusOk);
-                    writer.Write("OK");
+                    AlertKind? kindFilter;
+                    if (!TryParseClearScope(message, out kindFilter)) {
+                        writer.Write(IpcProtocol.StatusError);
+                        writer.Write("Invalid clear scope: " + message);
+                    } else {
+                        ClearAlerts(kindFilter);
+                        writer.Write(IpcProtocol.StatusOk);
+                        writer.Write("OK");
+                    }
                 } else if (string.Equals(cmd, IpcProtocol.CmdPing, StringComparison.OrdinalIgnoreCase)) {
                     writer.Write(IpcProtocol.StatusOk);
                     writer.Write("PONG");

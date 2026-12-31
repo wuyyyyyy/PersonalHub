@@ -18,6 +18,9 @@ namespace PersonalHub.Core {
     internal sealed class AppSettings {
         public const int MinDelaySeconds = 1;
         public const int MaxDelaySeconds = 300;
+        public const int DefaultHttpNotifyPort = 18765;
+        public const int MinHttpNotifyPort = 1024;
+        public const int MaxHttpNotifyPort = 65535;
 
         private readonly string _path;
 
@@ -27,6 +30,9 @@ namespace PersonalHub.Core {
         public PinZoomAnchor PinZoomAnchor { get; set; }
         public OcrEngineMode OcrEngineMode { get; set; }
         public int DelaySeconds { get; set; }
+        public bool HttpNotifyEnabled { get; set; }
+        public int HttpNotifyPort { get; set; }
+        public string HttpNotifyToken { get; set; }
 
         public string FilePath {
             get { return _path; }
@@ -40,6 +46,9 @@ namespace PersonalHub.Core {
             PinZoomAnchor = PinZoomAnchor.Cursor;
             OcrEngineMode = OcrEngineMode.Auto;
             DelaySeconds = 3;
+            HttpNotifyEnabled = false;
+            HttpNotifyPort = DefaultHttpNotifyPort;
+            HttpNotifyToken = string.Empty;
             Load();
         }
 
@@ -73,6 +82,16 @@ namespace PersonalHub.Core {
                         if (int.TryParse(v, out sec)) {
                             DelaySeconds = ClampDelaySeconds(sec);
                         }
+                    } else if (string.Equals(k, "alerts.httpEnabled", StringComparison.OrdinalIgnoreCase)) {
+                        bool parsed;
+                        if (bool.TryParse(v, out parsed)) HttpNotifyEnabled = parsed;
+                    } else if (string.Equals(k, "alerts.httpPort", StringComparison.OrdinalIgnoreCase)) {
+                        int port;
+                        if (int.TryParse(v, out port)) {
+                            HttpNotifyPort = ClampHttpPort(port);
+                        }
+                    } else if (string.Equals(k, "alerts.httpToken", StringComparison.OrdinalIgnoreCase)) {
+                        HttpNotifyToken = v;
                     }
                 }
             } catch {
@@ -94,6 +113,11 @@ namespace PersonalHub.Core {
                 sb.Append("screenshot.delaySeconds=").AppendLine(ClampDelaySeconds(DelaySeconds).ToString());
                 sb.Append("pin.zoomAnchor=").AppendLine(PinZoomAnchor == PinZoomAnchor.TopLeft ? "topLeft" : "cursor");
                 sb.Append("ocr.engine=").AppendLine(FormatOcrEngineMode(OcrEngineMode));
+                sb.Append("alerts.httpEnabled=").AppendLine(HttpNotifyEnabled ? "true" : "false");
+                sb.Append("alerts.httpPort=").AppendLine(ClampHttpPort(HttpNotifyPort).ToString());
+                if (!string.IsNullOrEmpty(HttpNotifyToken)) {
+                    sb.Append("alerts.httpToken=").AppendLine(HttpNotifyToken);
+                }
                 File.WriteAllText(_path, sb.ToString(), Encoding.UTF8);
             } catch {
             }
@@ -103,6 +127,12 @@ namespace PersonalHub.Core {
             if (seconds < MinDelaySeconds) return MinDelaySeconds;
             if (seconds > MaxDelaySeconds) return MaxDelaySeconds;
             return seconds;
+        }
+
+        public static int ClampHttpPort(int port) {
+            if (port < MinHttpNotifyPort) return MinHttpNotifyPort;
+            if (port > MaxHttpNotifyPort) return MaxHttpNotifyPort;
+            return port;
         }
 
         public static OcrEngineMode ParseOcrEngineMode(string raw) {

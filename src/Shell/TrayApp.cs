@@ -36,6 +36,7 @@ namespace PersonalHub.Shell {
         private readonly bool _isAdmin;
         private readonly Icon _windowIcon;
         private readonly Icon _iconNormal;
+        private readonly Icon _iconDone;
         private readonly Icon _iconAlert;
         private readonly Control _uiHost;
         private readonly TaskbarMonitorWindow _taskbarMonitor;
@@ -46,6 +47,7 @@ namespace PersonalHub.Shell {
         private readonly ToolStripMenuItem _alertMenuItem;
         private readonly ToolStripMenuItem _clearAlertMenuItem;
         private readonly AlertService _alertService;
+        private readonly LocalHttpNotifier _httpNotifier;
         private readonly AppSettings _settings;
         private readonly HotkeyManager _hotkeyManager;
         private readonly ScreenshotModule _screenshotModule;
@@ -63,8 +65,9 @@ namespace PersonalHub.Shell {
         public TrayApp() {
             _isAdmin = AdminHelper.IsRunningAsAdmin();
             _windowIcon = IconFactory.CreateWindowIcon();
-            _iconNormal = IconFactory.CreateTrayIcon(_isAdmin, false);
-            _iconAlert = IconFactory.CreateTrayIcon(_isAdmin, true);
+            _iconNormal = IconFactory.CreateTrayIcon(_isAdmin, TrayNoticeState.None);
+            _iconDone = IconFactory.CreateTrayIcon(_isAdmin, TrayNoticeState.Done);
+            _iconAlert = IconFactory.CreateTrayIcon(_isAdmin, TrayNoticeState.Error);
 
             // 提前创建隐藏控件句柄，确保后台管道线程回调可靠投递到 UI 线程
             _uiHost = new Control();
@@ -75,6 +78,7 @@ namespace PersonalHub.Shell {
 
             _alertService = new AlertService(_uiHost);
             _alertService.AlertsChanged += UpdateUi;
+            _httpNotifier = new LocalHttpNotifier(_alertService);
 
             string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
             _settings = new AppSettings(Path.Combine(exeDir, "settings.ini"));
@@ -118,10 +122,10 @@ namespace PersonalHub.Shell {
 
             _menu.Items.Add(new ToolStripMenuItem("设置", null, (s, e) => ShowSettingsWindow()));
 
-            _alertMenuItem = new ToolStripMenuItem("错误提醒", null, (s, e) => ShowAlertWindow());
+            _alertMenuItem = new ToolStripMenuItem("消息提醒", null, (s, e) => ShowAlertWindow());
             _menu.Items.Add(_alertMenuItem);
 
-            _clearAlertMenuItem = new ToolStripMenuItem("清除错误提醒", null, (s, e) => _alertService.ClearAlerts());
+            _clearAlertMenuItem = new ToolStripMenuItem("清除提醒", null, (s, e) => _alertService.ClearAlerts());
             _clearAlertMenuItem.Visible = false;
             _menu.Items.Add(_clearAlertMenuItem);
 
@@ -160,6 +164,7 @@ namespace PersonalHub.Shell {
                     module.Start();
                 }
                 _alertService.Start();
+                _httpNotifier.Configure(_settings.HttpNotifyEnabled, _settings.HttpNotifyPort, _settings.HttpNotifyToken);
             } catch {
                 CleanupResources();
                 throw;
@@ -215,7 +220,7 @@ namespace PersonalHub.Shell {
                 if (forceToggle || _tray.Visible) {
                     _tray.Visible = false;
                 }
-                _tray.Icon = _alertService.AlertCount > 0 ? _iconAlert : _iconNormal;
+                _tray.Icon = GetCurrentTrayIcon();
                 _tray.Visible = true;
                 _trayMounted = true;
                 _attachedTrayWnd = trayWnd;
@@ -399,11 +404,24 @@ namespace PersonalHub.Shell {
                 val => { _screenshotModule.CaptureCursor = val; },
                 () => _screenshotModule.OcrEngineMode,
                 mode => { _screenshotModule.OcrEngineMode = mode; },
+                () => _settings.HttpNotifyEnabled,
+                () => _settings.HttpNotifyPort,
+                ApplyHttpNotifySettings,
+                () => _httpNotifier.GetStatusSummary(),
+                () => _httpNotifier.IsListening,
                 _windowIcon
             );
             _settingsWindow.FormClosed += (s, e) => { _settingsWindow = null; };
             _settingsWindow.Show();
             _settingsWindow.Activate();
+        }
+
+        private bool ApplyHttpNotifySettings(bool enabled, int port) {
+            int clamped = AppSettings.ClampHttpPort(port);
+            _settings.HttpNotifyEnabled = enabled;
+            _settings.HttpNotifyPort = clamped;
+            _settings.Save();
+            return _httpNotifier.Configure(enabled, clamped, _settings.HttpNotifyToken);
         }
 
         private void RebuildIconCache() {
@@ -497,22 +515,48 @@ namespace PersonalHub.Shell {
             return string.Join(" | ", parts.ToArray());
         }
 
+        private Icon GetCurrentTrayIcon() {
+            int errorCount, doneCount;
+            _alertService.GetCounts(out errorCount, out doneCount);
+            if (errorCount > 0) return _iconAlert;
+            if (doneCount > 0) return _iconDone;
+            return _iconNormal;
+        }
+
         private void UpdateUi() {
             if (_disposed) return;
 
-            int alertCount = _alertService.AlertCount;
-            bool hasAlert = alertCount > 0;
+            int errorCount, doneCount;
+            _alertService.GetCounts(out errorCount, out doneCount);
+            bool hasError = errorCount > 0;
+            bool hasDone = doneCount > 0;
+            bool hasAny = hasError || hasDone;
 
-            _tray.Icon = hasAlert ? _iconAlert : _iconNormal;
-            _alertMenuItem.Text = hasAlert ? string.Format("错误提醒 ({0})", alertCount) : "错误提醒";
-            _clearAlertMenuItem.Visible = hasAlert;
+            _tray.Icon = hasError ? _iconAlert : (hasDone ? _iconDone : _iconNormal);
+            if (hasError && hasDone) {
+                _alertMenuItem.Text = string.Format("消息提醒 (错 {0} / 完 {1})", errorCount, doneCount);
+            } else if (hasError) {
+                _alertMenuItem.Text = string.Format("消息提醒 (错 {0})", errorCount);
+            } else if (hasDone) {
+                _alertMenuItem.Text = string.Format("消息提醒 (完 {0})", doneCount);
+            } else {
+                _alertMenuItem.Text = "消息提醒";
+            }
+            _clearAlertMenuItem.Visible = hasAny;
 
             string privShort = _isAdmin ? "管理员" : "普通";
             string tooltip;
-            if (hasAlert) {
-                AlertEntry latest = _alertService.GetLatestAlert();
+            if (hasError) {
+                AlertEntry latest = _alertService.GetLatestByKind(AlertKind.Error) ?? _alertService.GetLatestAlert();
                 string summary = latest == null ? string.Empty : (latest.Source + ": " + latest.Message.Replace("\r", " ").Replace("\n", " "));
-                tooltip = string.Format("PersonalHub [错误:{0}|{1}] {2}", alertCount, privShort, summary);
+                string badge = hasDone
+                    ? string.Format("错:{0} 完:{1}|{2}", errorCount, doneCount, privShort)
+                    : string.Format("错误:{0}|{1}", errorCount, privShort);
+                tooltip = string.Format("PersonalHub [{0}] {1}", badge, summary);
+            } else if (hasDone) {
+                AlertEntry latest = _alertService.GetLatestByKind(AlertKind.Done) ?? _alertService.GetLatestAlert();
+                string summary = latest == null ? string.Empty : (latest.Source + ": " + latest.Message.Replace("\r", " ").Replace("\n", " "));
+                tooltip = string.Format("PersonalHub [完成:{0}|{1}] {2}", doneCount, privShort, summary);
             } else {
                 string modStatus = BuildModuleStatusText();
                 tooltip = string.Format("PersonalHub [{0}权限] {1}", privShort, modStatus);
@@ -545,6 +589,7 @@ namespace PersonalHub.Shell {
             try { _taskbarMonitor.Dispose(); } catch { }
             try { OcrService.Shutdown(); } catch { }
             try { _hotkeyManager.Dispose(); } catch { }
+            try { _httpNotifier.Dispose(); } catch { }
             try { _alertService.Dispose(); } catch { }
 
             if (_tray != null) {
@@ -554,6 +599,7 @@ namespace PersonalHub.Shell {
             if (_menu != null) { try { _menu.Dispose(); } catch { } }
             if (_uiHost != null) { try { _uiHost.Dispose(); } catch { } }
             if (_iconNormal != null) { try { _iconNormal.Dispose(); } catch { } }
+            if (_iconDone != null) { try { _iconDone.Dispose(); } catch { } }
             if (_iconAlert != null) { try { _iconAlert.Dispose(); } catch { } }
             if (_windowIcon != null) { try { _windowIcon.Dispose(); } catch { } }
         }

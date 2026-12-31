@@ -54,18 +54,19 @@ PersonalHub/
   .gitignore                         # 忽略 exe / ini / ocr 模型与本地缓存
   docs/
     ARCHITECTURE.md                  # 本架构与维护手册
-    ALERT_API.md                     # 外部脚本告警 CLI 与 Named Pipe 协议
+    NOTIFY_API.md                    # 外部脚本与本机 HTTP 消息提醒接口（--alert / --done / Webhook）
   assets/
     app.ico                          # 多尺寸绿圆环程序图标（16–256px）
     blank.ico                        # 32 位全透明 ICO（用于替代 shell32.dll,-50 隐藏快捷方式箭头）
-    make_icon.ps1                    # 图标与 4 态预览图生成脚本
+    make_icon.ps1                    # 图标与 6 态预览图生成脚本
   tools/
     PersonalHubShim.cs               # 可选 PATH 无黑框转发入口（支持 PERSONALHUB_EXE / PersonalHub.target.txt / 相对路径）
   src/
-    Program.cs                       # 组合根：--internal-wxocr 路由、CLI 参数、Per-Monitor V2 DPI、单实例互斥体
+    Program.cs                       # 组合根：--internal-wxocr 路由、CLI 参数、跨权限单实例互斥体与软自动提权
     Core/                            # 通用基础设施底座（不依赖任何业务模块）
-      AppSettings.cs                 # settings.ini 持久化与共享配置枚举（PinZoomAnchor / OcrEngineMode）
+      AppSettings.cs                 # settings.ini 持久化与共享配置枚举（PinZoomAnchor / OcrEngineMode / HTTP 通知）
       ITrayModule.cs                 # 托盘功能模块接口与固定热键条目模型
+      JsonCodec.cs                   # 零第三方依赖通用轻量 JSON 编解码器（OCR 与本机 HTTP 通知共享）
       Hotkeys/
         HotkeyManager.cs             # Global / DynamicGlobal / Local 三作用域热键管理、冲突回滚与 hotkeys.ini 持久化
       Platform/
@@ -76,15 +77,16 @@ PersonalHub/
         TaskbarMonitorWindow.cs      # 隐藏顶层窗口：管理员 UIPI 放行并接收 TaskbarCreated 广播
         CursorCapturer.cs            # Win32 真实鼠标指针捕获与绘制（Screenshot 与 Recorder 共用）
       Rendering/
-        IconFactory.cs               # 托盘 4 态圆环图标（灰/绿权限外圈 × 白/红中心点）与窗体图标
+        IconFactory.cs               # 托盘 6 态圆环图标（灰/绿权限外圈 × 白/蓝/红中心点）与窗体图标
     Shell/                           # 托盘主壳与公共交互窗口
       TrayApp.cs                     # 托盘生命周期编排、任务栏就绪/重启自动重挂、快速入口、菜单调度
       SettingsWindow.cs              # 通用与快捷键分栏设置窗（含模块筛选栏与热切换）
       HotkeyCaptureDialog.cs         # 快捷键实时录制弹窗
     Modules/                         # 彼此独立的业务功能模块
       Alerts/
-        AlertService.cs              # 内存告警池（上限 200 条）与同用户跨权限 Named Pipe 服务端/客户端
-        AlertWindow.cs               # 错误提醒查看与清除窗口（清除选中 / 全部清除 / 关闭）
+        AlertService.cs              # 内存提醒池（错误/完成双类型，上限 200 条优先保错误）与跨权限 Named Pipe
+        LocalHttpNotifier.cs         # 可选本机回环（127.0.0.1）轻量 HTTP Webhook 接收器（默认关闭，含 /notify 智能分流与防 CSRF）
+        AlertWindow.cs               # 消息提醒查看窗口（类型列着色、全部/错误/完成筛选、清除选中/全部清除/关闭）
       AutoClicker/
         AutoClickerModule.cs         # 左键开关连点、按住连点、动态急停热键与点击间隔调节
       AutoTyper/
@@ -95,7 +97,7 @@ PersonalHub/
         IOcrEngine.cs                # 引擎接口、OcrOutput 与 OcrTextBox 数据结构
         OcrService.cs                # 三级回退调度（微信 OCR → RapidOCR → Windows OCR）与活动子进程清理
         OcrTextFormatter.cs          # 视觉行聚类、CJK/拉丁/大间距排版与小图 2× 预处理
-        OcrJsonCodec.cs              # 零依赖轻量 JSON 编解码器
+        OcrJsonCodec.cs              # Core.JsonCodec 兼容转发包装
         WeChatOcrEngine.cs           # 可插拔本机微信 4.x/3.x OCR（--internal-wxocr 隔离进程 + Job Object）
         RapidOcrEngine.cs            # 可插拔单次 --image_path RapidOCR-json 后端（Job Object + 8.3 短路径兼容）
         WindowsOcrEngine.cs          # 系统内置 Windows.Media.Ocr 兜底后端（深色模式反色增强）
@@ -148,12 +150,14 @@ PersonalHub/
 1. **托盘图标语义**：
    - **灰环 + 白心**（`#6E7D91`）：普通权限正常
    - **绿环 + 白心**（`#22C55E`）：管理员权限正常
-   - **灰环 + 红心 / 绿环 + 红心**（保留当前权限外圈，中心变为 `#EF4444` 红，**不加白色隔离圈**，至少以 `32×32` 绘制防发虚）：存在未读外部告警
+   - **灰环 + 蓝心 / 绿环 + 蓝心**（中心 `#3B82F6` 蓝，无白色隔离圈）：无错误，存在未读完成提示
+   - **灰环 + 红心 / 绿环 + 红心**（保留当前权限外圈，中心变为 `#EF4444` 红，**不加白色隔离圈**，至少以 `32×32` 绘制防发虚）：存在未读错误提醒（优先级高于完成提示；错误清完后若仍有完成提示则自动回退为蓝心）
 2. **托盘交互与稳定性**：
    - 左键双击托盘图标固定为“打开快速入口”（未设置或目录不存在时引导选择文件夹并持久化到 `settings.ini`）。
-   - 右键菜单保持精简，主菜单依次为 `打开快速入口`、`小工具`、`设置`、`错误提醒`；各功能模块通过 `BuildMenuItems()` 自动归入 `小工具` 子菜单（当前包含 `截图`、`连点器`、`模拟键入`，便于后续扩展；延时截图与录屏仍统一以截图工具栏或各自全局热键作为入口）。
+   - 右键菜单保持精简，主菜单依次为 `打开快速入口`、`小工具`、`设置`、`消息提醒`；各功能模块通过 `BuildMenuItems()` 自动归入 `小工具` 子菜单（当前包含 `截图`、`连点器`、`模拟键入`，便于后续扩展；延时截图与录屏仍统一以截图工具栏或各自全局热键作为入口）。
    - `NotifyIcon.Text` 必须截断在 63 字符以内。
    - 管理员开机自启与资源管理器重启必须保留 `TaskbarMonitorWindow`（UIPI 放行 `TaskbarCreated`）+ `Shell_TrayWnd`/`TrayNotifyWnd` 句柄巡检 + 刚登录 35 秒内延时补挂。
+   - **默认软自动提权（严禁改 EXE 清单为 `requireAdministrator`）**：主托盘无参数启动时若非管理员则自动拉起 UAC 提权（并附 `--no-elevate` 防死循环），取消 UAC 或显式传 `--no-elevate` 优雅降级为普通权限；由此确保普通权限脚本调用 `--alert` / `--done` / `--clear` / `--ping` 永远零 UAC 报错。
 3. **热键列表严格 1 对 1（硬性约束）**：
    - `设置 → 快捷键` 列表中每一行**只能是一个快捷键/操作对应一个动作**，严禁将多个按键或动作以 `/` 拼在一行；所有适合键盘录制的全局、动态全局和局部热键均开放热切换并持久化到 `hotkeys.ini`。
 4. **截图与贴图习惯**：
@@ -163,8 +167,8 @@ PersonalHub/
    - 先选框再延时截图点击时钟图标后直接倒计时，不弹额外秒数输入框（秒数在 `设置 → 通用` 配置）。
 5. **离线 OCR 零常驻**：
    - `WeChatOcrEngine` 与 `RapidOcrEngine` 均严格采用按需单次调用 + `ChildProcessJob`（`KILL_ON_JOB_CLOSE`），严禁在主进程常驻加载 `mmmojo_64.dll` 或后台常驻 `RapidOCR-json.exe`。
-6. **错误提醒方式**：
-   - 收到 `--alert` 静默更新图标中心为红点并写入内存告警池，不弹气泡/Toast；`AlertWindow` 仅保留 `清除选中`、`全部清除`、`关闭`。
+6. **消息提醒方式**：
+   - 收到 `--alert` / `--done` 或可选本机 HTTP Webhook（`127.0.0.1`，默认关闭且持久化到 `settings.ini`）时静默更新图标中心为红点 / 蓝点并写入内存提醒池，不弹气泡/Toast；`AlertWindow` 保留顶部 `全部 / 错误 / 完成` 筛选栏，底部仅保留 `清除选中`、`全部清除`、`关闭`。
 7. **连点器与模拟键入边界**：
    - 连点器仅保留运行期动态急停键（默认 `Esc`），不擅自增加切窗自动停或时长上限。
    - 模拟键入保持单热键两段式（`Ctrl + Alt + V` 呼出非置顶单例小窗 → 点中目标后再按 `Ctrl + Alt + V` 键入），并支持经托盘右键 `小工具 → 模拟键入` 呼出或切回单例小窗；默认输完自动关窗清内存且不清空剪贴板，允许 ≤ 512 字短多行文本。

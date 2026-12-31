@@ -29,6 +29,11 @@ namespace PersonalHub.Shell {
         private readonly Action<bool> _setCaptureCursor;
         private readonly Func<OcrEngineMode> _getOcrEngineMode;
         private readonly Action<OcrEngineMode> _setOcrEngineMode;
+        private readonly Func<bool> _getHttpNotifyEnabled;
+        private readonly Func<int> _getHttpNotifyPort;
+        private readonly Func<bool, int, bool> _applyHttpNotify;
+        private readonly Func<string> _getHttpNotifyStatus;
+        private readonly Func<bool> _getHttpNotifyListening;
         private readonly Icon _windowIcon;
 
         private readonly Button[] _navButtons;
@@ -38,6 +43,9 @@ namespace PersonalHub.Shell {
         private readonly ComboBox _ocrEngineCombo;
         private readonly TextBox _quickEntryTextBox;
         private readonly NumericUpDown _delaySecondsInput;
+        private readonly CheckBox _httpNotifyCheckBox;
+        private readonly NumericUpDown _httpPortInput;
+        private readonly Label _httpStatusLabel;
         private readonly Label _moduleStatusLabel;
         private readonly FlowLayoutPanel _hotkeyFilterBar;
         private readonly ListView _hotkeyList;
@@ -64,6 +72,11 @@ namespace PersonalHub.Shell {
             Action<bool> setCaptureCursor,
             Func<OcrEngineMode> getOcrEngineMode,
             Action<OcrEngineMode> setOcrEngineMode,
+            Func<bool> getHttpNotifyEnabled,
+            Func<int> getHttpNotifyPort,
+            Func<bool, int, bool> applyHttpNotify,
+            Func<string> getHttpNotifyStatus,
+            Func<bool> getHttpNotifyListening,
             Icon windowIcon
         ) {
             _isAdmin = isAdmin;
@@ -80,6 +93,11 @@ namespace PersonalHub.Shell {
             _setCaptureCursor = setCaptureCursor;
             _getOcrEngineMode = getOcrEngineMode;
             _setOcrEngineMode = setOcrEngineMode;
+            _getHttpNotifyEnabled = getHttpNotifyEnabled;
+            _getHttpNotifyPort = getHttpNotifyPort;
+            _applyHttpNotify = applyHttpNotify;
+            _getHttpNotifyStatus = getHttpNotifyStatus;
+            _getHttpNotifyListening = getHttpNotifyListening;
             _windowIcon = windowIcon;
 
             Text = "设置 - PersonalHub";
@@ -136,7 +154,10 @@ namespace PersonalHub.Shell {
                 out _captureCursorCheckBox,
                 out _ocrEngineCombo,
                 out _quickEntryTextBox,
-                out _delaySecondsInput
+                out _delaySecondsInput,
+                out _httpNotifyCheckBox,
+                out _httpPortInput,
+                out _httpStatusLabel
             );
             Panel hotkeysPage = BuildHotkeysPage(
                 moduleStatus,
@@ -172,7 +193,10 @@ namespace PersonalHub.Shell {
             out CheckBox captureCursorCheckBox,
             out ComboBox ocrEngineCombo,
             out TextBox quickEntryTextBox,
-            out NumericUpDown delaySecondsInput
+            out NumericUpDown delaySecondsInput,
+            out CheckBox httpNotifyCheckBox,
+            out NumericUpDown httpPortInput,
+            out Label httpStatusLabel
         ) {
             var page = new Panel { BackColor = Color.White };
 
@@ -310,6 +334,45 @@ namespace PersonalHub.Shell {
             quickRow.Controls.Add(quickEntryTextBox, 1, 0);
             quickRow.Controls.Add(browseBtn, 2, 0);
 
+            // 本机 HTTP 通知接口（仅监听 127.0.0.1，默认关闭并持久化）
+            var httpRow = new Panel {
+                Dock = DockStyle.Top,
+                Height = 34,
+                Padding = new Padding(0, 4, 0, 2)
+            };
+            httpNotifyCheckBox = new CheckBox {
+                Location = new Point(0, 6),
+                AutoSize = true,
+                Text = "本机 HTTP 通知",
+                ForeColor = TextPrimary
+            };
+            var httpPortLabel = new Label {
+                Location = new Point(132, 8),
+                AutoSize = true,
+                Text = "端口：",
+                ForeColor = TextPrimary
+            };
+            httpPortInput = new NumericUpDown {
+                Location = new Point(174, 5),
+                Size = new Size(74, 24),
+                Minimum = AppSettings.MinHttpNotifyPort,
+                Maximum = AppSettings.MaxHttpNotifyPort,
+                Value = AppSettings.DefaultHttpNotifyPort
+            };
+            httpStatusLabel = new Label {
+                Location = new Point(258, 8),
+                AutoSize = true,
+                ForeColor = TextSecondary,
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                Text = string.Empty
+            };
+            httpNotifyCheckBox.CheckedChanged += OnHttpNotifySettingChanged;
+            httpPortInput.ValueChanged += OnHttpNotifySettingChanged;
+            httpRow.Controls.Add(httpNotifyCheckBox);
+            httpRow.Controls.Add(httpPortLabel);
+            httpRow.Controls.Add(httpPortInput);
+            httpRow.Controls.Add(httpStatusLabel);
+
             var dividerHost = new Panel {
                 Dock = DockStyle.Top,
                 Height = 20,
@@ -344,6 +407,7 @@ namespace PersonalHub.Shell {
 
             page.Controls.Add(buttonFlow);
             page.Controls.Add(dividerHost);
+            page.Controls.Add(httpRow);
             page.Controls.Add(quickRow);
             page.Controls.Add(delayRow);
             page.Controls.Add(ocrRow);
@@ -744,6 +808,7 @@ namespace PersonalHub.Shell {
             RefreshOcrEngineState();
             RefreshQuickEntryDirState();
             RefreshDelaySecondsState();
+            RefreshHttpNotifyState();
         }
 
         public void RefreshAutoStartState() {
@@ -794,6 +859,41 @@ namespace PersonalHub.Shell {
             } finally {
                 _updatingControls = false;
             }
+        }
+
+        public void RefreshHttpNotifyState() {
+            if (_httpNotifyCheckBox == null || _httpPortInput == null || IsDisposed) return;
+            _updatingControls = true;
+            try {
+                bool enabled = _getHttpNotifyEnabled != null && _getHttpNotifyEnabled();
+                int port = _getHttpNotifyPort != null ? _getHttpNotifyPort() : AppSettings.DefaultHttpNotifyPort;
+                _httpNotifyCheckBox.Checked = enabled;
+                _httpPortInput.Value = AppSettings.ClampHttpPort(port);
+                UpdateHttpStatusLabel(enabled);
+            } finally {
+                _updatingControls = false;
+            }
+        }
+
+        private void UpdateHttpStatusLabel(bool enabled) {
+            if (_httpStatusLabel == null || IsDisposed) return;
+            if (!enabled) {
+                _httpStatusLabel.Text = string.Empty;
+                _httpStatusLabel.ForeColor = TextSecondary;
+                return;
+            }
+            bool listening = _getHttpNotifyListening != null && _getHttpNotifyListening();
+            string status = _getHttpNotifyStatus != null ? _getHttpNotifyStatus() : string.Empty;
+            _httpStatusLabel.Text = status;
+            _httpStatusLabel.ForeColor = listening ? TextSecondary : Color.FromArgb(185, 28, 28);
+        }
+
+        private void OnHttpNotifySettingChanged(object sender, EventArgs e) {
+            if (_updatingControls || _applyHttpNotify == null) return;
+            bool enabled = _httpNotifyCheckBox.Checked;
+            int port = (int)_httpPortInput.Value;
+            _applyHttpNotify(enabled, port);
+            UpdateHttpStatusLabel(enabled);
         }
 
         private void OnAutoStartCheckedChanged(object sender, EventArgs e) {

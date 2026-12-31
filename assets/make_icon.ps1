@@ -123,24 +123,27 @@ function Write-MultiSizeIco {
 $green = [System.Drawing.Color]::FromArgb(34, 197, 94)
 $gray  = [System.Drawing.Color]::FromArgb(110, 125, 145)
 $red   = [System.Drawing.Color]::FromArgb(239, 68, 68)
+$blue  = [System.Drawing.Color]::FromArgb(59, 130, 246)
 $white = [System.Drawing.Color]::White
 
 Write-MultiSizeIco -Path $OutIco -Sizes @(16, 24, 32, 48, 64, 128, 256) -OuterColor $green -InnerColor $white
 Write-Host ("Generated ICO: " + $OutIco)
 
 if ($PreviewPng) {
-    $canvas = New-Object System.Drawing.Bitmap(560, 220)
+    $canvas = New-Object System.Drawing.Bitmap(820, 220)
     $cg = [System.Drawing.Graphics]::FromImage($canvas)
     try {
         $cg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
         $cg.Clear([System.Drawing.Color]::FromArgb(245, 245, 245))
         $darkBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(28, 28, 28))
-        $cg.FillRectangle($darkBrush, 0, 110, 560, 110)
+        $cg.FillRectangle($darkBrush, 0, 110, 820, 110)
         $darkBrush.Dispose()
 
         $items = @(
             @{ Label = "User";        Outer = $gray;  Inner = $white; IsAlert = $false },
             @{ Label = "Admin";       Outer = $green; Inner = $white; IsAlert = $false },
+            @{ Label = "Done+User";   Outer = $gray;  Inner = $blue;  IsAlert = $true  },
+            @{ Label = "Done+Admin";  Outer = $green; Inner = $blue;  IsAlert = $true  },
             @{ Label = "Alert+User";  Outer = $gray;  Inner = $red;   IsAlert = $true  },
             @{ Label = "Alert+Admin"; Outer = $green; Inner = $red;   IsAlert = $true  }
         )

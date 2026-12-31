@@ -1,181 +1,21 @@
 using System.Collections.Generic;
-using System.Globalization;
-using System.Text;
+using PersonalHub.Core;
 
 namespace PersonalHub.Modules.Ocr {
     /// <summary>
-    /// 零第三方依赖的极简 JSON 编解码器（供 RapidOCR 与 WeChatOCR 隔离工作进程复用）。
+    /// 转发至 PersonalHub.Core.JsonCodec，保持 OCR 模块内部调用兼容。
     /// </summary>
     internal static class OcrJsonCodec {
         public static object Parse(string json) {
-            var parser = new Parser(json ?? string.Empty);
-            return parser.ParseValue();
+            return JsonCodec.Parse(json);
         }
 
         public static double GetDouble(Dictionary<string, object> dict, string key, double fallback) {
-            object val;
-            if (dict != null && dict.TryGetValue(key, out val) && val is double) {
-                return (double)val;
-            }
-            return fallback;
+            return JsonCodec.GetDouble(dict, key, fallback);
         }
 
         public static string EscapeString(string s) {
-            if (string.IsNullOrEmpty(s)) return string.Empty;
-            var sb = new StringBuilder(s.Length + 8);
-            for (int i = 0; i < s.Length; i++) {
-                char c = s[i];
-                if (c == '\\') sb.Append("\\\\");
-                else if (c == '"') sb.Append("\\\"");
-                else if (c == '\r') sb.Append("\\r");
-                else if (c == '\n') sb.Append("\\n");
-                else if (c == '\t') sb.Append("\\t");
-                else if (c < 0x20) sb.AppendFormat("\\u{0:X4}", (int)c);
-                else sb.Append(c);
-            }
-            return sb.ToString();
-        }
-
-        private sealed class Parser {
-            private readonly string _s;
-            private int _pos;
-
-            public Parser(string s) {
-                _s = s;
-            }
-
-            private void SkipWs() {
-                while (_pos < _s.Length && char.IsWhiteSpace(_s[_pos])) _pos++;
-            }
-
-            public object ParseValue() {
-                SkipWs();
-                if (_pos >= _s.Length) return null;
-                char c = _s[_pos];
-                if (c == '{') return ParseObject();
-                if (c == '[') return ParseArray();
-                if (c == '"') return ParseString();
-                if (c == 't' && MatchLiteral("true")) return true;
-                if (c == 'f' && MatchLiteral("false")) return false;
-                if (c == 'n' && MatchLiteral("null")) return null;
-                return ParseNumber();
-            }
-
-            private bool MatchLiteral(string lit) {
-                if (_pos + lit.Length > _s.Length) return false;
-                for (int i = 0; i < lit.Length; i++) {
-                    if (_s[_pos + i] != lit[i]) return false;
-                }
-                _pos += lit.Length;
-                return true;
-            }
-
-            private Dictionary<string, object> ParseObject() {
-                var dict = new Dictionary<string, object>();
-                _pos++; // '{'
-                SkipWs();
-                if (_pos < _s.Length && _s[_pos] == '}') {
-                    _pos++;
-                    return dict;
-                }
-                while (_pos < _s.Length) {
-                    SkipWs();
-                    string key = ParseString();
-                    SkipWs();
-                    if (_pos < _s.Length && _s[_pos] == ':') _pos++;
-                    object val = ParseValue();
-                    dict[key] = val;
-                    SkipWs();
-                    if (_pos < _s.Length && _s[_pos] == ',') {
-                        _pos++;
-                        continue;
-                    }
-                    if (_pos < _s.Length && _s[_pos] == '}') {
-                        _pos++;
-                        break;
-                    }
-                    break;
-                }
-                return dict;
-            }
-
-            private List<object> ParseArray() {
-                var list = new List<object>();
-                _pos++; // '['
-                SkipWs();
-                if (_pos < _s.Length && _s[_pos] == ']') {
-                    _pos++;
-                    return list;
-                }
-                while (_pos < _s.Length) {
-                    list.Add(ParseValue());
-                    SkipWs();
-                    if (_pos < _s.Length && _s[_pos] == ',') {
-                        _pos++;
-                        continue;
-                    }
-                    if (_pos < _s.Length && _s[_pos] == ']') {
-                        _pos++;
-                        break;
-                    }
-                    break;
-                }
-                return list;
-            }
-
-            private string ParseString() {
-                if (_pos >= _s.Length || _s[_pos] != '"') return string.Empty;
-                _pos++; // '"'
-                var sb = new StringBuilder();
-                while (_pos < _s.Length) {
-                    char c = _s[_pos++];
-                    if (c == '"') break;
-                    if (c == '\\' && _pos < _s.Length) {
-                        char esc = _s[_pos++];
-                        switch (esc) {
-                            case '"': sb.Append('"'); break;
-                            case '\\': sb.Append('\\'); break;
-                            case '/': sb.Append('/'); break;
-                            case 'b': sb.Append('\b'); break;
-                            case 'f': sb.Append('\f'); break;
-                            case 'n': sb.Append('\n'); break;
-                            case 'r': sb.Append('\r'); break;
-                            case 't': sb.Append('\t'); break;
-                            case 'u':
-                                if (_pos + 4 <= _s.Length) {
-                                    string hex = _s.Substring(_pos, 4);
-                                    ushort code;
-                                    if (ushort.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code)) {
-                                        sb.Append((char)code);
-                                    }
-                                    _pos += 4;
-                                }
-                                break;
-                            default:
-                                sb.Append(esc);
-                                break;
-                        }
-                    } else {
-                        sb.Append(c);
-                    }
-                }
-                return sb.ToString();
-            }
-
-            private double ParseNumber() {
-                int start = _pos;
-                while (_pos < _s.Length) {
-                    char c = _s[_pos];
-                    if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') {
-                        _pos++;
-                    } else {
-                        break;
-                    }
-                }
-                string token = _s.Substring(start, _pos - start);
-                double val;
-                return double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out val) ? val : 0.0;
-            }
+            return JsonCodec.EscapeString(s);
         }
     }
 }
