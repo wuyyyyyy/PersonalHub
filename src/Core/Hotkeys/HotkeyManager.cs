@@ -309,7 +309,15 @@ namespace PersonalHub.Core.Hotkeys {
             string description,
             HotkeyBinding defaultBinding
         ) {
-            return RegisterCore(id, category, description, HotkeyScope.DynamicGlobal, "global", defaultBinding, null);
+            return RegisterCore(
+                id,
+                category,
+                description,
+                HotkeyScope.DynamicGlobal,
+                string.IsNullOrWhiteSpace(category) ? "global" : category,
+                defaultBinding,
+                null
+            );
         }
 
         public HotkeyInfo RegisterLocal(
@@ -404,7 +412,7 @@ namespace PersonalHub.Core.Hotkeys {
                 return false;
             }
 
-            // 同作用域冲突检测：全局与动态全局共享 global 冲突域；窗口内热键按 ScopeGroup 各自检测
+            // 同作用域冲突检测：常驻全局与所有全局/动态全局互斥；动态全局与局部热键各自按 ScopeGroup 组内互斥
             for (int i = 0; i < _ordered.Count; i++) {
                 Registration other = _ordered[i];
                 if (string.Equals(other.Id, id, StringComparison.OrdinalIgnoreCase)) continue;
@@ -454,10 +462,19 @@ namespace PersonalHub.Core.Hotkeys {
         }
 
         private static bool HasConflictScope(Registration a, Registration b) {
-            bool aGlobal = (a.Scope == HotkeyScope.Global || a.Scope == HotkeyScope.DynamicGlobal);
-            bool bGlobal = (b.Scope == HotkeyScope.Global || b.Scope == HotkeyScope.DynamicGlobal);
-            if (aGlobal && bGlobal) return true;
-            if (!aGlobal && !bGlobal) {
+            // 常驻全局热键与任何常驻全局、动态全局热键互斥（防止运行期动态注册被常驻热键抢占）
+            if (a.Scope == HotkeyScope.Global) {
+                return b.Scope == HotkeyScope.Global || b.Scope == HotkeyScope.DynamicGlobal;
+            }
+            if (b.Scope == HotkeyScope.Global) {
+                return a.Scope == HotkeyScope.DynamicGlobal;
+            }
+            // 动态全局热键仅在同一模块/作用域组内互斥（如录屏的暂停与停止）；跨模块临时急停键（如连点与模拟键入均用 Esc）互不冲突
+            if (a.Scope == HotkeyScope.DynamicGlobal && b.Scope == HotkeyScope.DynamicGlobal) {
+                return string.Equals(a.ScopeGroup, b.ScopeGroup, StringComparison.OrdinalIgnoreCase);
+            }
+            // 窗口内局部热键仅在同一作用域组内互斥
+            if (a.Scope == HotkeyScope.Local && b.Scope == HotkeyScope.Local) {
                 return string.Equals(a.ScopeGroup, b.ScopeGroup, StringComparison.OrdinalIgnoreCase);
             }
             return false;
